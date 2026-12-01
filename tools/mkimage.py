@@ -1,3 +1,16 @@
+"""Pack compiled programs into the IMG1 image that QEMU loads into flash.
+
+This example adds test.elf under the name `demo`. Inside QEMU, the shell
+command `run demo` looks up that name.
+
+    python3 tools/mkimage.py image build/fs.img demo=build/programs/test.elf
+
+The image starts with a 20-byte header, followed by one 24-byte directory
+entry per program, then the program files in input order. The kernel uses
+the directory to find each file by name and reads it directly from flash.
+See ASSIGNMENT.md section 6.1 for the format read by kernel/loader.c.
+"""
+
 import argparse
 import os
 import tempfile
@@ -11,6 +24,7 @@ VERSION = 1
 
 
 def _encode_int(n: int) -> bytes:
+    # IMG1 stores integers in four bytes, with the least significant byte first.
     return n.to_bytes(4, "little")
 
 
@@ -20,6 +34,7 @@ def _check_program_count(count: int) -> None:
 
 
 def _check_program_name(name: str) -> None:
+    # Leave room for a zero byte to mark the end of the 16-byte name field.
     if not 1 <= len(name) <= 15 or any(
         not (char.isascii() and (char.isalnum() or char in "_-")) for char in name
     ):
@@ -39,6 +54,7 @@ def _check_program_size(
 
 
 def _check_image_size(image_size: int) -> None:
+    # The image must fit in its 2 MiB region of flash.
     if image_size > 0x00200000:
         raise ValueError("IMG1 image exceeds 2 MiB")
 
@@ -46,7 +62,7 @@ def _check_image_size(image_size: int) -> None:
 def _validate_inputs(
     programs_tuples: list[tuple[str, bytes]], minimum_program_size: int
 ):
-    """Share IMG1 checks while allowing ELF inputs to require a larger header."""
+    """Check that the programs fit the IMG1 format and size limit."""
     _check_program_count(len(programs_tuples))
 
     names = set()
@@ -56,7 +72,8 @@ def _validate_inputs(
         _check_duplicate_name(name, names)
         names.add(name)
         _check_program_size(name, content, minimum_program_size)
-        # Each program starts on a four-byte boundary, as in the packer.
+        # Count the same padding as the packer so the limit applies to all
+        # bytes that will be written.
         image_size += (-image_size) % 4 + len(content)
         _check_image_size(image_size)
 
@@ -64,46 +81,45 @@ def _validate_inputs(
 def validate_inputs(programs_tuples: list[tuple[str, bytes]]):
     """Validate CLI inputs, requiring room for a complete ELF32 header.
 
-    This checks length, not ELF contents. Invalid inputs raise ValueError.
+    The kernel checks the ELF contents when it loads the program.
+    Invalid inputs raise ValueError.
     """
     _validate_inputs(programs_tuples, ELF32_HEADER_SIZE)
 
 
 def pack_into_img(programs_tuples: list[tuple[str, bytes]]) -> bytes:
-    """Validate inputs and pack files in input order using the IMG1 format."""
-    # IMG1 permits opaque 40-byte payloads, independently of ELF requirements.
+    """Build an IMG1 image from (name, file_bytes) pairs in input order."""
+    # The packer accepts any file bytes that meet IMG1's 40-byte minimum.
     _validate_inputs(programs_tuples, IMG1_MIN_PROGRAM_SIZE)
 
-    # Header
     img = bytearray()
 
-    img += b"IMG1"
+    img += b"IMG1"  # Magic bytes that identify the file format.
     img += _encode_int(VERSION)
-    img += bytes(4)  # insert the IMG1 size later
-    img += _encode_int(len(programs_tuples))
-    img += _encode_int(IMG1_HEADER_SIZE)
+    img += bytes(4)  # Reserve space for the final image size.
+    img += _encode_int(len(programs_tuples))  # Number of directory entries.
+    img += _encode_int(IMG1_HEADER_SIZE)  # Directory starts after the header.
 
-    # Directories and content
+    # Build the directory and file data separately so all entries come first.
     directories = bytearray()
     contents = bytearray()
     base_offset = IMG1_HEADER_SIZE + len(programs_tuples) * IMG1_DIRECTORY_SIZE
     for i, (name, content) in enumerate(programs_tuples):
         directory = bytearray()
 
-        # directory[0:16] = name suffixed with 0s
+        # Fill the rest of the fixed-width name field with zero bytes.
         directory += name.encode("ascii").ljust(16, b"\0")
 
-        # directory[16:20] = offset of the program from the start of the image
-        #
-        # The padding for the `i`th program is inserted together with the `i+1`th
-        # program.
+        # The kernel expects each file's offset from the start of the image
+        # to be a multiple of four. If the next free byte is 121, add three
+        # zero bytes so the next file starts at 124.
         current_offset = base_offset + len(contents)
         padding_size = (-current_offset) % 4
         contents += bytes(padding_size)
         offset = current_offset + padding_size
         directory += _encode_int(offset)
 
-        # directory[20:24] = program length (without padding)
+        # Store the exact file length, excluding the alignment padding.
         directory += _encode_int(len(content))
 
         directories += directory
@@ -112,13 +128,14 @@ def pack_into_img(programs_tuples: list[tuple[str, bytes]]) -> bytes:
     img += directories
     img += contents
 
-    # Now that we know the length, add it
+    # Fill in the size field. The image ends at the last byte of the last file.
     img[8:12] = _encode_int(len(img))
 
     return bytes(img)
 
 
 def check_img_size(img: bytes):
+    """Check the byte length of an already-built image."""
     if len(img) > 2**21:
         raise Exception(
             f"IMG1 image must not exceed 2 MiB, actual size = {len(img)} bytes"
@@ -128,6 +145,7 @@ def check_img_size(img: bytes):
 def parse_program(spec: str):
     if "=" not in spec:
         raise ValueError(f"expected NAME=FILE, got {spec!r}")
+    # Split at the first '=' so the file path can also contain '='.
     name, filename = spec.split("=", 1)
     if not name:
         raise ValueError(f"expected NAME=FILE, got '={filename}'")
@@ -174,8 +192,9 @@ def parse_args(argv: list[str] | None = None) -> tuple[Path, list[tuple[str, byt
 def _write_atomically(output: Path, data: bytes):
     """Replace `output` with `data` only once the new file is complete.
 
-    The temporary file sits beside `output` so that os.replace stays on one
-    filesystem. On failure it is removed and any previous `output` is kept.
+    Writing beside `output` keeps both paths on the same filesystem so
+    os.replace can replace the destination in one step. If writing fails,
+    the temporary file is removed and any previous image stays in place.
     """
     fd, tmp_name = tempfile.mkstemp(dir=output.parent, prefix=f".{output.name}.")
     try:
@@ -193,6 +212,7 @@ def main(argv: list[str] | None = None):
     output, programs = parse_args(argv)
 
     try:
+        # Finish validation and packing before touching the output path.
         img = pack_into_img(programs)
         output.parent.mkdir(parents=True, exist_ok=True)
         _write_atomically(output, img)
