@@ -37,7 +37,8 @@ def _check_program_name(name: str) -> None:
     # Leave room for a zero byte to mark the end of the 16-byte name field.
     if not 1 <= len(name) <= 15 or any(
         # All characters must be ASCII and must be alphanumeric or the allowed '_-'
-        not (char.isascii() and (char.isalnum() or char in "_-")) for char in name
+        not (char.isascii() and (char.isalnum() or char in "_-"))
+        for char in name
     ):
         raise ValueError(f"invalid IMG1 name: {name!r}")
 
