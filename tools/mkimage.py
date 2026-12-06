@@ -36,7 +36,9 @@ def _check_program_count(count: int) -> None:
 def _check_program_name(name: str) -> None:
     # Leave room for a zero byte to mark the end of the 16-byte name field.
     if not 1 <= len(name) <= 15 or any(
-        not (char.isascii() and (char.isalnum() or char in "_-")) for char in name
+        # All characters must be ASCII and must be alphanumeric or the allowed '_-'
+        not (char.isascii() and (char.isalnum() or char in "_-"))
+        for char in name
     ):
         raise ValueError(f"invalid IMG1 name: {name!r}")
 
@@ -114,6 +116,7 @@ def pack_into_img(programs_tuples: list[tuple[str, bytes]]) -> bytes:
         # to be a multiple of four. If the next free byte is 121, add three
         # zero bytes so the next file starts at 124.
         current_offset = base_offset + len(contents)
+        # Ex. 13 bytes of content need 3 bytes of padding. -13 % 4 = 3
         padding_size = (-current_offset) % 4
         contents += bytes(padding_size)
         offset = current_offset + padding_size
