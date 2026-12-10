@@ -15,8 +15,7 @@ sudo apt-get update
 sudo apt-get install make python3 gcc-arm-none-eabi binutils-arm-none-eabi qemu-system-arm
 ```
 
-Install `gdb-multiarch` if you want to follow the debugger example below. The
-packer and test runner use Python's standard library.
+Install `gdb-multiarch` if you want to follow the debugger example below.
 
 ## Build and run a program
 
@@ -59,6 +58,9 @@ and `run` on its own prints `error: unknown command`. Press `Ctrl+C` to quit QEM
 Use `make` to build only the kernel, `make programs` to build only the program
 ELFs, and `make clean` to remove generated files under `build/`.
 
+`make test` builds the kernel and fixture image, then runs the assignment's
+checks in QEMU and compares the UART output with the expected transcripts.
+
 ## Pack and inspect an image
 
 ```sh
@@ -95,35 +97,9 @@ program, add a C file such as `programs/hello.c` with a `main` function, then ru
 address zero with its own startup code, syscall stubs, and `printf`.
 [IMG1 format and packer](mkimage.md) · [Program build](../programs/README.md)
 
-## Run the assignment tests
-
-```sh
-python3 -m unittest discover -s tools -v
-make test-list
-make test
-```
-
-The first command tests the packer on the host. `make test-list` validates the
-suite configuration. `make test` also builds the test ELFs and
-`build/test-kit/big/fs.img`, then runs all 14 published tests. Each test starts
-a fresh QEMU instance and checks the UART output against the expected transcript.
-A fully passing run ends with `SUMMARY suite=big passed=14 failed=0 total=14`.
-
-Once the test image exists, rerun selected cases by repeating `--test`.
-
-```sh
-python3 test-kit/run_tests.py --suite big \
-  --kernel build/scratch-os.axf --image build/test-kit/big/fs.img \
-  --test nonzero_slot_relocation --test unsupported_reloc \
-  --test kernel_store --test wx_write_code --test wx_exec_data
-```
-
-[Published tests and expected results](../ASSIGNMENT.md#7-published-tests) · [Runner options](../test-kit/README.md#list-and-run-tests)
-
 ## Give the live demo
 
-Build the kernel and test image, then start QEMU with that image so you can
-type the test commands yourself.
+Build the kernel and an image with the demo programs, then boot it in QEMU.
 
 ```sh
 make build/scratch-os.axf build/test-kit/big/fs.img
@@ -142,7 +118,7 @@ as you reuse a slot in this QEMU session.
 | `run global_state` | `global=37 bss=0 table=16 sum=53` shows that initialized data and constants arrived intact and BSS started at zero. |
 | `run normal_return`, then `run explicit_exit` | Returning from `main` and calling `sys_exit()` both produce an exit line and bring back the prompt. |
 | `run bad_magic`, `run bad_header`, `run too_large`, `run bad_reloc`, then `run truncated_elf` | Each prints `error: program cannot be loaded`. |
-| `run bad_rel_type`, then `run print_plain` | The ELF loader reports `loader: unsupported relocation type 3` before refusing the file. The valid program still loads in slot 0. The suite calls this test `unsupported_reloc`. |
+| `run bad_rel_type`, then `run print_plain` | The ELF loader reports `loader: unsupported relocation type 3` before refusing the file. The valid program still loads in slot 0. |
 | `run kernel_store`, then `run print_plain` | The out-of-slot write causes a recoverable `MemManage` fault. The shell comes back and the next program reuses slot 0. |
 | `run wx_write_code`, then `run print_plain` | Writing into code causes `MemManage` with `CFSR=0x82` and an address inside slot 0. The next program reuses the slot. |
 | `run wx_exec_data`, then `run print_plain` | Executing data causes `MemManage` with `CFSR=0x1`. The next program reuses the slot. |
