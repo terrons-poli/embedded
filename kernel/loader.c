@@ -72,6 +72,8 @@ static unsigned int img1_validate( const void *image, size_t available_size )
   if ( bytes[0] != 'I' || bytes[1] != 'M' || bytes[2] != 'G' || bytes[3] != '1' || read_u32( bytes + 4 ) != 1 )
     return 0;
 
+  /* The header gives the whole image size, the number of programs, and
+   * the byte offset of their directory from the start of IMG1. */
   uint32_t image_size = read_u32( bytes + 8 );
   uint32_t count = read_u32( bytes + 12 );
   uint32_t directory_offset = read_u32( bytes + 16 );
@@ -88,6 +90,9 @@ static unsigned int img1_validate( const void *image, size_t available_size )
 
   /* Both terms are aligned, so the directory end is already rounded to 4. */
   uint32_t contents_start = directory_offset + directory_size;
+  /* Each entry starts with a 16-byte name field, followed by the file's
+   * IMG1-relative offset and size. The IMG1 format requires at least 40
+   * bytes per file. validate_elf checks the actual ELF header size later. */
   for ( uint32_t i = 0; i < count; ++i )
   {
     const uint8_t *entry = bytes + directory_offset + i * IMG1_ENTRY_SIZE;
@@ -148,15 +153,26 @@ static const struct img1_directory_entry *find_directory_by_name( const uint8_t 
   return NULL;
 }
 
-/* Check by subtraction so hostile offset + size values cannot wrap. */
+/* Check that offset is within the limit before subtracting it. Comparing
+ * size with the remaining space avoids an offset + size sum that could
+ * wrap around and make an out-of-bounds range appear to fit. */
 static unsigned int range_fits( uint32_t offset, uint32_t size, uint32_t limit )
 {
   return offset <= limit && size <= limit - offset;
 }
 
-/* Segments tell the loader what to copy. Sections tell it where relocations
- * may write. Check that the section fits within a segment and that the
- * segment provides the section's file bytes and permissions. */
+/* An ELF (Executable and Linkable Format) file holds code, data, and tables
+ * that describe them. Elf32_Ehdr is the file header. It gives the entry
+ * point and the locations of the program and section header tables.
+ *
+ * A program header (Elf32_Phdr) describes a segment. The loader copies a
+ * loadable segment as a unit. A section header (Elf32_Shdr) describes one
+ * piece the linker works with, such as .data for initialized globals or
+ * .bss for zero-initialized globals. One segment can contain both. The
+ * loader uses sections to find where relocations may patch loaded bytes. */
+
+/* Check that the segment which supplies this section agrees with its
+ * address, file contents, and write/execute requirements. */
 static unsigned int section_is_loaded( const Elf32_Shdr *section,
                                        const Elf32_Phdr *phdrs, uint16_t count )
 {
@@ -165,11 +181,17 @@ static unsigned int section_is_loaded( const Elf32_Shdr *section,
     const Elf32_Phdr *segment = &phdrs[i];
     if ( segment->p_type != PT_LOAD || section->sh_addr < segment->p_vaddr )
       continue;
+    /* sh_addr and p_vaddr are slot-relative addresses. Their difference
+     * locates the section within this segment. SHF_WRITE and SHF_EXECINSTR
+     * require the segment to allow writes (PF_W) or execution (PF_X). */
     uint32_t offset = section->sh_addr - segment->p_vaddr;
     if ( !range_fits( offset, section->sh_size, segment->p_memsz ) ||
          ( ( section->sh_flags & SHF_WRITE ) && !( segment->p_flags & PF_W ) ) ||
          ( ( section->sh_flags & SHF_EXECINSTR ) && !( segment->p_flags & PF_X ) ) )
       continue;
+    /* sh_offset locates the section in the file. It must equal p_offset
+     * plus the offset within the segment so relocations check the same
+     * file bytes that the segment will copy to sh_addr. */
     if ( section->sh_type != SHT_NOBITS &&
          ( !range_fits( offset, section->sh_size, segment->p_filesz ) ||
            section->sh_offset != segment->p_offset + offset ) )
@@ -190,6 +212,12 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
   const uint8_t *elf_raw = (const uint8_t *) ehdr;
   if ( file_size < sizeof( Elf32_Ehdr ) )
     return 0;
+
+  /* e_ident starts with the ELF signature, 0x7f followed by 'E', 'L', 'F'.
+   * EI_CLASS gives the record layout (32-bit here), EI_DATA the byte order,
+   * and EI_VERSION the format version. e_version also records the version.
+   * The loader reads little-endian version 1 records and runs ARM code.
+   * e_type must be ET_EXEC (executable) and e_machine must be EM_ARM. */
   if ( ehdr->e_ident[EI_MAG0] != ELFMAG0 || ehdr->e_ident[EI_MAG1] != ELFMAG1 ||
        ehdr->e_ident[EI_MAG2] != ELFMAG2 || ehdr->e_ident[EI_MAG3] != ELFMAG3 ||
        ehdr->e_ident[EI_CLASS] != ELFCLASS32 || ehdr->e_ident[EI_DATA] != ELFDATA2LSB ||
@@ -197,8 +225,12 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
        ehdr->e_type != ET_EXEC || ehdr->e_machine != EM_ARM )
     return 0;
 
-  /* The IMG1 payload is word-aligned. Reject unaligned tables before casting
-   * their bytes to ELF records, which require word alignment on this target. */
+  /* e_ehsize is the file header size. e_phentsize and e_shentsize give
+   * the size of one program or section header. They must match the C
+   * structs because indexing a C array steps by sizeof its element.
+   * e_phoff and e_shoff are byte offsets from the start of the ELF.
+   * e_phnum and e_shnum count the records. Require both tables to exist,
+   * fit the file in full, and start on a 4-byte boundary for struct reads. */
   if ( ehdr->e_ehsize != sizeof( Elf32_Ehdr ) ||
        ehdr->e_phentsize != sizeof( Elf32_Phdr ) || ehdr->e_shentsize != sizeof( Elf32_Shdr ) ||
        ehdr->e_phnum == 0 || ehdr->e_shnum == 0 ||
@@ -209,8 +241,10 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
 
   const Elf32_Phdr *phdrs = (const Elf32_Phdr *) ( elf_raw + ehdr->e_phoff );
   const Elf32_Shdr *shdrs = (const Elf32_Shdr *) ( elf_raw + ehdr->e_shoff );
-  /* Bit 0 marks a Thumb entry point. Clear it for byte-range checks and keep
-   * it in e_entry for the eventual call. */
+  /* e_entry is the address of the first instruction (_start in this project).
+   * Our Cortex-M3 runs Thumb instructions, which ARM marks with bit 0 set
+   * in the function address. Clear that bit to locate the actual bytes and
+   * keep it in e_entry for the eventual call. */
   uint32_t entry = ehdr->e_entry & ~1u;
   unsigned int entry_loaded = 0;
   unsigned int starts_at_zero = 0;
@@ -220,21 +254,34 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
   for ( uint16_t i = 0; i < ehdr->e_phnum; ++i )
   {
     const Elf32_Phdr *segment = &phdrs[i];
+    /* p_type tells the loader what the segment is for. PT_DYNAMIC contains
+     * dynamic linking information and PT_INTERP names the program that would
+     * handle it. This kernel has no dynamic linker. Only PT_LOAD is copied. */
     if ( segment->p_type == PT_DYNAMIC || segment->p_type == PT_INTERP )
       return 0;
     if ( segment->p_type != PT_LOAD )
       continue;
+
+    /* Read p_filesz bytes starting at file offset p_offset. The destination
+     * starts at p_vaddr within the slot and takes p_memsz bytes in total.
+     * The copied bytes must fit both the file and the destination, and the
+     * whole destination must fit below the slot's reserved stack space. */
     if ( !range_fits( segment->p_offset, segment->p_filesz, file_size ) ||
          segment->p_filesz > segment->p_memsz ||
          !range_fits( segment->p_vaddr, segment->p_memsz, MAX_PROGRAM_SIZE ) )
       return 0;
     if ( segment->p_vaddr == 0 && segment->p_memsz != 0 )
       starts_at_zero = 1;
+
+    /* A Thumb instruction starts with a 2-byte unit. Make sure those bytes
+     * come from the file and belong to an executable segment (PF_X). */
     if ( ( segment->p_flags & PF_X ) && entry >= segment->p_vaddr &&
          range_fits( entry - segment->p_vaddr, 2, segment->p_filesz ) )
       entry_loaded = 1;
 
-    /* The MPU protects one read-only executable range at the front of a slot. */
+    /* p_flags describes segment permissions. The memory protection unit
+     * (MPU) gives a program one read-only code range starting at offset zero.
+     * Reject a second code segment or one that asks for write access (PF_W). */
     if ( segment->p_flags & PF_X )
     {
       if ( segment->p_vaddr != 0 ||
@@ -245,7 +292,7 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
       code_found = 1;
     }
 
-    /* Overlapping copies could overwrite already checked executable bytes. */
+    /* Copying or zeroing one segment must leave every other segment intact. */
     for ( uint16_t j = 0; j < i; ++j )
       if ( phdrs[j].p_type == PT_LOAD && segment->p_memsz && phdrs[j].p_memsz &&
            segment->p_vaddr < phdrs[j].p_vaddr + phdrs[j].p_memsz &&
@@ -256,8 +303,9 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
   if ( !starts_at_zero || !entry_loaded || !( ehdr->e_entry & 1u ) )
     return 0;
 
-  /* The MPU sets permissions in 512-byte chunks. Even a partially used
-   * code chunk must stay separate from the data segments. */
+  /* The MPU sets permissions in 512-byte chunks. For example, 600 bytes of
+   * code take two read-only chunks. Data must start at offset 1024 or later
+   * to stay out of those chunks. */
   uint32_t code_end = ( code_size + 511 ) / 512 * 512;
   for ( uint16_t i = 0; i < ehdr->e_phnum; ++i )
   {
@@ -268,15 +316,26 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
     }
   }
 
-  /* Check section ranges and record sizes before following relocation links. */
+  /* Check every section before following references between sections. */
   for ( uint16_t i = 0; i < ehdr->e_shnum; ++i )
   {
     const Elf32_Shdr *section = &shdrs[i];
+    /* sh_type says what the section contains. SHT_DYNAMIC belongs to a
+     * dynamic linker. SHT_RELA records carry a separate adjustment value
+     * (addend). This loader handles REL records, which have no addend field. */
     if ( section->sh_type == SHT_RELA || section->sh_type == SHT_DYNAMIC )
       return 0;
+    /* sh_size is the section's byte size. For SHT_NOBITS, those bytes exist
+     * only in memory (for example .bss), so there is no file range to check. */
     if ( section->sh_type != SHT_NOBITS &&
          !range_fits( section->sh_offset, section->sh_size, file_size ) )
       return 0;
+
+    /* SHT_SYMTAB lists symbols such as functions and variables. SHT_REL
+     * lists address fixes. The loader reads each table as an array, so
+     * sh_offset must be aligned, sh_entsize must match the C record size,
+     * and sh_size must be a multiple of that size. A REL section's sh_info
+     * must be a valid index because the next pass reads that target header. */
     if ( section->sh_type == SHT_SYMTAB &&
          ( section->sh_entsize != sizeof( Elf32_Sym ) || section->sh_offset % 4 != 0 ||
            section->sh_size % sizeof( Elf32_Sym ) != 0 ) )
@@ -285,6 +344,10 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
          ( section->sh_entsize != sizeof( Elf32_Rel ) || section->sh_offset % 4 != 0 ||
            section->sh_size % sizeof( Elf32_Rel ) != 0 || section->sh_info >= ehdr->e_shnum ) )
       return 0;
+
+    /* SHF_ALLOC means the section occupies RAM at sh_addr. Check that the
+     * section fits the slot and one loadable segment, and that no two
+     * allocated sections claim the same bytes. */
     if ( !( section->sh_flags & SHF_ALLOC ) )
       continue;
     if ( !range_fits( section->sh_addr, section->sh_size, MAX_PROGRAM_SIZE ) ||
@@ -297,8 +360,9 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
         return 0;
   }
 
-  /* sh_info is the index of the section to patch. Skip relocations for
-   * sections that stay in the file, such as debug information. */
+  /* Validate address fixes for sections that go into RAM. Relocations for
+   * sections that stay in the file, such as debug information, stop here
+   * after the checks on their table and target index above. */
   for ( uint16_t i = 0; i < ehdr->e_shnum; ++i )
   {
     const Elf32_Shdr *section = &shdrs[i];
@@ -307,10 +371,12 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
     const Elf32_Shdr *target = &shdrs[section->sh_info];
     if ( !( target->sh_flags & SHF_ALLOC ) )
       continue;
+
+    /* A REL site needs existing bytes to adjust. The referenced symbol
+     * table comes from sh_link, another index into the section headers. */
     if ( target->sh_type == SHT_NOBITS || section->sh_link >= ehdr->e_shnum ||
          shdrs[section->sh_link].sh_type != SHT_SYMTAB )
       return 0;
-    /* Each REL section selects its own symbol table through sh_link. */
     const Elf32_Shdr *symbols = &shdrs[section->sh_link];
     const Elf32_Sym *symtable = (const Elf32_Sym *) ( elf_raw + symbols->sh_offset );
     uint32_t symcount = symbols->sh_size / sizeof( Elf32_Sym );
@@ -318,6 +384,8 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
     uint32_t relcount = section->sh_size / sizeof( Elf32_Rel );
     for ( uint32_t r = 0; r < relcount; ++r )
     {
+      /* r_info packs the ARM relocation type in the low byte and the
+       * index of the referenced symbol in the remaining bits. */
       uint32_t type = ELF32_R_TYPE( rels[r].r_info );
       uint32_t symbol = ELF32_R_SYM( rels[r].r_info );
       if ( type != R_ARM_ABS32 && type != R_ARM_THM_PC22 && type != R_ARM_THM_JUMP24 )
@@ -325,6 +393,14 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
         kprintf( "loader: unsupported relocation type %u\n", type );
         return 0;
       }
+
+      /* r_offset is the slot-relative address to patch. All three types
+       * cover 4 bytes, so check the entire site against the target section.
+       * ABS32 needs 4-byte alignment for a word. Thumb branches use two
+       * 2-byte instruction units and need only 2-byte alignment.
+       * Check the symbol index before reading st_shndx, the index of its
+       * defining section. SHN_UNDEF means no definition. SHN_ABS denotes
+       * an absolute symbol, which has a value without a section. */
       if ( rels[r].r_offset < target->sh_addr ||
            !range_fits( rels[r].r_offset - target->sh_addr, 4, target->sh_size ) ||
            rels[r].r_offset % ( type == R_ARM_ABS32 ? 4u : 2u ) != 0 ||
@@ -333,6 +409,9 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
         return 0;
       if ( type == R_ARM_ABS32 )
       {
+        /* Use sh_offset plus the distance from sh_addr to find the original
+         * word in flash. Check that adding the slot base fits in 32 bits
+         * before apply_relocations performs that addition in RAM. */
         uint32_t offset_in_section = rels[r].r_offset - target->sh_addr;
         uint32_t file_offset = target->sh_offset + offset_in_section;
         uint32_t original_word = read_u32( elf_raw + file_offset );
@@ -364,9 +443,11 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
   return 1;
 }
 
-/* Apply relocations after the validated segments are in RAM. ABS32 words
- * already hold addresses linked at zero, so add the slot base. Thumb
- * branch distances stay the same because both ends move together. */
+/* Apply relocations after the validated segments are in RAM. The linker
+ * kept these records with --emit-relocs and already filled in the addresses
+ * as if the program started at zero. For example, an ABS32 word holding
+ * 0x80 becomes 0x20002080 when loaded at 0x20002000. Thumb branch distances
+ * stay the same because both the branch and its destination move together. */
 static void apply_relocations( const struct elf_image *elf, uintptr_t slot_base )
 {
   const uint8_t *elf_bytes = (const uint8_t *) elf->ehdr;
@@ -423,7 +504,9 @@ static int copy_data( const struct img1_directory_entry *entry, uint32_t ram_bas
 
     if ( phdr->p_type == PT_LOAD )
     {
-      /* p_offset is relative to the ELF file. p_vaddr is relative to the slot. */
+      /* For example, p_offset = 0x100 and p_vaddr = 0x200 mean copy from
+       * ELF byte 0x100 to RAM byte 0x200 within the slot. With p_filesz = 16
+       * and p_memsz = 24, copy 16 bytes and zero the next 8. */
       const uint8_t *src = flash_base + phdr->p_offset;
       uint8_t *dest = ram_ptr + phdr->p_vaddr;
 
