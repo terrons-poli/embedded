@@ -97,57 +97,6 @@ program, add a C file such as `programs/hello.c` with a `main` function, then ru
 address zero with its own startup code, syscall stubs, and `printf`.
 [IMG1 format and packer](mkimage.md) · [Program build](../programs/README.md)
 
-## Give the live demo
-
-Build the kernel and an image with the demo programs, then boot it in QEMU.
-
-```sh
-make build/scratch-os.axf build/test-kit/big/fs.img
-qemu-system-arm -machine mps2-an385 -monitor null -nographic -serial stdio \
-  -kernel build/scratch-os.axf \
-  -device loader,file=build/test-kit/big/fs.img,addr=0x00200000,force-raw=on
-```
-
-At `scratch>`, enter the commands in the order shown. Task IDs keep increasing
-as you reuse a slot in this QEMU session.
-
-| Scratch-OS commands | What to look for |
-| --- | --- |
-| `ls`, then `run print_plain` | The loader starts the program in slot 0 at `0x20002000`. It prints a message, exits, and returns you to the prompt. |
-| `run nonzero_slot` | The parent holds slot 0. Its child `thumb_ptr` loads in slot 1 at `0x20003000`, prints `thumb_function_pointer: thumb=1 result=42`, and exits. The parent prints `nonzero_slot: child status=0`. |
-| `run global_state` | `global=37 bss=0 table=16 sum=53` shows that initialized data and constants arrived intact and BSS started at zero. |
-| `run normal_return`, then `run explicit_exit` | Returning from `main` and calling `sys_exit()` both produce an exit line and bring back the prompt. |
-| `run bad_magic`, `run bad_header`, `run too_large`, `run bad_reloc`, then `run truncated_elf` | Each prints `error: program cannot be loaded`. |
-| `run bad_rel_type`, then `run print_plain` | The ELF loader reports `loader: unsupported relocation type 3` before refusing the file. The valid program still loads in slot 0. |
-| `run kernel_store`, then `run print_plain` | The out-of-slot write causes a recoverable `MemManage` fault. The shell comes back and the next program reuses slot 0. |
-| `run wx_write_code`, then `run print_plain` | Writing into code causes `MemManage` with `CFSR=0x82` and an address inside slot 0. The next program reuses the slot. |
-| `run wx_exec_data`, then `run print_plain` | Executing data causes `MemManage` with `CFSR=0x1`. The next program reuses the slot. |
-
-`ls` uses system calls 11 and 12 to read the directory. `run` starts the
-program with system call 13 and waits for it with system call 14. The loader
-checks the ELF before copying its loadable segments, zeros BSS, and adds the
-slot base to absolute addresses. [Directory calls](svc11-12.md) · [Loader checks](svc13-loader.md#validate-before-changing-ram)
-
-There are four 4 KiB slots. Each has 3072 bytes for code and data, including
-BSS and alignment padding, plus a 1024-byte stack. When a loaded task runs,
-the MPU maps the whole slot as read and write with execution disabled. A
-higher-priority region gives the code read and execute access. The supplied
-task code frees the slot and wakes the waiting shell on exit or a recoverable
-fault. [Memory layout](../ASSIGNMENT.md#64-memory-map-and-slots) · [Task life cycle](../ASSIGNMENT.md#67-given-code-you-must-use)
-
-To check rejection of a whole IMG1 image, quit the demo with `Ctrl+C` and boot
-a separate file with bad magic.
-
-```sh
-printf 'BAD!' > build/invalid.img
-qemu-system-arm -machine mps2-an385 -monitor null -nographic -serial stdio \
-  -kernel build/scratch-os.axf \
-  -device loader,file=build/invalid.img,addr=0x00200000,force-raw=on
-```
-
-`ls` prints `error: no valid image` and `run print_plain` prints
-`error: program cannot be loaded`. `help` still prints the command list.
-
 ## Inspect and debug an ELF
 
 ```sh
