@@ -5,10 +5,15 @@
 #include "kernel/kprintf.h"
 #include "elf.h"
 
+/* IMG1 is a read-only image in flash containing ELF files and a directory.
+ * Listing programs needs only the directory. Running one also checks its ELF,
+ * loads it into a RAM slot, adjusts its addresses, and registers a task. */
 #define IMG1_HEADER_SIZE 20U
 #define IMG1_ENTRY_SIZE 24U
 #define IMG1_NAME_SIZE 16U
 #define IMG1_MAX_COUNT 32U
+
+/* Programs use the lower part of each slot. Reserve the top for the stack. */
 #define MAX_PROGRAM_SIZE ( PROGRAM_SLOT_SIZE - PROGRAM_STACK_SIZE )
 
 extern uint32_t __program_slots_start[];
@@ -16,8 +21,8 @@ extern uint32_t __program_slots_start[];
 _Static_assert( sizeof( struct img1_header ) == IMG1_HEADER_SIZE, "IMG1 header layout" );
 _Static_assert( sizeof( struct img1_directory_entry ) == IMG1_ENTRY_SIZE, "IMG1 directory layout" );
 
-/* Decode bytes explicitly: the format is little-endian, and a test or future
- * caller may supply an unaligned buffer. Never cast input bytes to structs. */
+/* Decode little-endian fields one byte at a time so an unaligned image
+ * buffer is safe to read during validation. */
 static uint32_t read_u32( const uint8_t *p )
 {
   return (uint32_t) p[0] | (uint32_t) p[1] << 8 | (uint32_t) p[2] << 16 | (uint32_t) p[3] << 24;
@@ -55,13 +60,9 @@ static unsigned int same_name( const uint8_t *a, const uint8_t *b )
   return 0;
 }
 
-/* Return 1 only if the entire IMG1 header and directory obey section 6.1.
- * image must point to available_size readable bytes, or be NULL. For FLASH,
- * call img1_validate(IMG1, IMG1_MAX_SIZE). No bytes are copied or changed.
- * Program contents are deliberately not validated here: a valid image may
- * contain a bad ELF. No diagnostics are printed; callers select the required
- * ls/run error. The buffer may be unaligned. */
-
+/* Check the IMG1 header and directory against ASSIGNMENT.md section 6.1.
+ * A non-NULL image must point to available_size readable bytes. ELF contents
+ * are checked when a program is run, so ls can list a file with a bad ELF. */
 static unsigned int img1_validate( const void *image, size_t available_size )
 {
   if ( image == NULL || available_size < IMG1_HEADER_SIZE )
@@ -136,7 +137,8 @@ static int find_free_memory_slot()
   return -1;
 }
 
-/*To find the entry by program's name*/
+/* Call after img1_flash_valid(). The fixed flash base and the checked
+ * directory offset are word-aligned, so these struct reads are safe. */
 static const struct img1_directory_entry *find_directory_by_name( const uint8_t *name )
 {
   const struct img1_directory_entry *entries = (const struct img1_directory_entry *) ( (const uint8_t *) IMG1 + IMG1->directory_offset );
@@ -152,8 +154,9 @@ static unsigned int range_fits( uint32_t offset, uint32_t size, uint32_t limit )
   return offset <= limit && size <= limit - offset;
 }
 
-/* Sections describe relocation targets; segments describe the bytes copied.
- * Require both descriptions to agree, including file offsets for stored data. */
+/* Segments tell the loader what to copy. Sections tell it where relocations
+ * may write. Check that the section fits within a segment and that the
+ * segment provides the section's file bytes and permissions. */
 static unsigned int section_is_loaded( const Elf32_Shdr *section,
                                        const Elf32_Phdr *phdrs, uint16_t count )
 {
@@ -171,6 +174,7 @@ static unsigned int section_is_loaded( const Elf32_Shdr *section,
          ( !range_fits( offset, section->sh_size, segment->p_filesz ) ||
            section->sh_offset != segment->p_offset + offset ) )
       continue;
+    /* A section with no file bytes, such as .bss, belongs in the zeroed tail. */
     if ( section->sh_type == SHT_NOBITS && section->sh_size > 0 && offset < segment->p_filesz )
       continue;
     return 1;
@@ -178,6 +182,9 @@ static unsigned int section_is_loaded( const Elf32_Shdr *section,
   return 0;
 }
 
+/* Check the file layout, then the RAM layout and relocation records, before
+ * copy_data writes anything to the slot. ELF addresses are offsets within
+ * the slot because scripts/programs.ld links each program at address zero. */
 static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, struct elf_image *elf, uint32_t slot_base )
 {
   const uint8_t *elf_raw = (const uint8_t *) ehdr;
@@ -202,6 +209,8 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
 
   const Elf32_Phdr *phdrs = (const Elf32_Phdr *) ( elf_raw + ehdr->e_phoff );
   const Elf32_Shdr *shdrs = (const Elf32_Shdr *) ( elf_raw + ehdr->e_shoff );
+  /* Bit 0 marks a Thumb entry point. Clear it for byte-range checks and keep
+   * it in e_entry for the eventual call. */
   uint32_t entry = ehdr->e_entry & ~1u;
   unsigned int entry_loaded = 0;
   unsigned int starts_at_zero = 0;
@@ -225,6 +234,7 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
          range_fits( entry - segment->p_vaddr, 2, segment->p_filesz ) )
       entry_loaded = 1;
 
+    /* The MPU protects one read-only executable range at the front of a slot. */
     if ( segment->p_flags & PF_X )
     {
       if ( segment->p_vaddr != 0 ||
@@ -246,6 +256,8 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
   if ( !starts_at_zero || !entry_loaded || !( ehdr->e_entry & 1u ) )
     return 0;
 
+  /* The MPU sets permissions in 512-byte chunks. Even a partially used
+   * code chunk must stay separate from the data segments. */
   uint32_t code_end = ( code_size + 511 ) / 512 * 512;
   for ( uint16_t i = 0; i < ehdr->e_phnum; ++i )
   {
@@ -256,6 +268,7 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
     }
   }
 
+  /* Check section ranges and record sizes before following relocation links. */
   for ( uint16_t i = 0; i < ehdr->e_shnum; ++i )
   {
     const Elf32_Shdr *section = &shdrs[i];
@@ -284,6 +297,8 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
         return 0;
   }
 
+  /* sh_info is the index of the section to patch. Skip relocations for
+   * sections that stay in the file, such as debug information. */
   for ( uint16_t i = 0; i < ehdr->e_shnum; ++i )
   {
     const Elf32_Shdr *section = &shdrs[i];
@@ -349,7 +364,9 @@ static unsigned int validate_elf( const Elf32_Ehdr *ehdr, uint32_t file_size, st
   return 1;
 }
 
-/* Requires a validated ELF whose allocated sections are already loaded. */
+/* Apply relocations after the validated segments are in RAM. ABS32 words
+ * already hold addresses linked at zero, so add the slot base. Thumb
+ * branch distances stay the same because both ends move together. */
 static void apply_relocations( const struct elf_image *elf, uintptr_t slot_base )
 {
   const uint8_t *elf_bytes = (const uint8_t *) elf->ehdr;
@@ -381,42 +398,40 @@ static unsigned int search_elf( const struct img1_directory_entry *directory, st
 {
   if ( !directory )
     return 0;
+  /* IMG1 validation checked the file start's alignment and its byte range. */
   const uint8_t *base = (const uint8_t *) IMG1 + directory->offset;
   const Elf32_Ehdr *ehdr = (const Elf32_Ehdr *) base;
 
   return validate_elf( ehdr, directory->size, elf, slot_base );
 }
 
-/*Parses the ELF image of a program, validates its segment boundaries,
-* copies PT_LOAD segments from Flash to the assigned RAM slot, zero-initializes
-* the .bss sections, and applies ELF relocations.*/
+/* Validate the whole load before writing to RAM. Apply relocations after
+ * copying so they can update the words already in the slot. */
 static int copy_data( const struct img1_directory_entry *entry, uint32_t ram_base, struct elf_image *elf )
 {
 
   if ( !search_elf( entry, elf, ram_base ) )
     return 0;
 
-  /*It finds the starting point in the flash*/
   const uint8_t *flash_base = (const uint8_t *) IMG1 + entry->offset;
 
   uint8_t *ram_ptr = (uint8_t *) ram_base;
 
-  /*Explore the Program Headers to find the segments to be loaded*/
   for ( uint16_t i = 0; i < elf->ph_count; i++ )
   {
     const Elf32_Phdr *phdr = &elf->phdrs[i];
 
     if ( phdr->p_type == PT_LOAD )
     {
-      /*define the source (Flash) and destination (RAM) pointers for the segment*/
+      /* p_offset is relative to the ELF file. p_vaddr is relative to the slot. */
       const uint8_t *src = flash_base + phdr->p_offset;
       uint8_t *dest = ram_ptr + phdr->p_vaddr;
 
-      /* copy of the initialized data (.text and .data)*/
       for ( uint32_t j = 0; j < phdr->p_filesz; j++ )
         dest[j] = src[j];
 
-      /*zeroing of uninitialized memory (.bss)*/
+      /* p_memsz includes bytes with no contents in the file, such as .bss.
+       * Clear that tail so uninitialized globals start at zero. */
       for ( uint32_t j = phdr->p_filesz; j < phdr->p_memsz; j++ )
         dest[j] = 0;
     }
@@ -426,8 +441,6 @@ static int copy_data( const struct img1_directory_entry *entry, uint32_t ram_bas
   return 1;
 }
 
-/* Load an executable program from the IMG1 Flash image into a free RAM slot,
-applies relocations, and creates a corresponding task in the kernel scheduler. */
 int load_program( const char *name )
 {
 
@@ -444,15 +457,14 @@ int load_program( const char *name )
 
   uint32_t slot_base = (uint32_t) __program_slots_start + free_slot * PROGRAM_SLOT_SIZE;
   struct elf_image elf;
-  /* Copy segments from Flash to RAM and apply ELF relocations */
   if ( !copy_data( entry, slot_base, &elf ) )
     return -4;
 
-  /* Determine the task array index and set the stack pointer to the top (end) 
-   * of the RAM partition, since the ARM stack grows downward.*/
+  /* Start at the end of the slot because the ARM stack grows downward. */
   uint32_t *stack_top = (uint32_t *) ( slot_base + PROGRAM_SLOT_SIZE );
 
-  /* Register the task in the kernel scheduler*/
+  /* Turn the ELF entry offset into a Thumb address. The scheduler can mark
+   * the task ready now that its code, data, and entry address are in place. */
   int task_id = task_program_create( free_slot,
                                      name,
                                      ( void ( * )( void ) )( slot_base + elf.entry_point ),
