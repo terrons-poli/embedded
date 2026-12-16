@@ -1,0 +1,21 @@
+.slidev-layout.organization-screenshot {
+  padding: 1rem 1.25rem;
+}
+
+.slidev-layout.organization-screenshot h1 {
+  font-size: 1.875rem;
+  line-height: 1.1;
+  margin: 0 0 0.4rem;
+}
+
+.slidev-layout.organization-screenshot h1 + p {
+  margin: 0 0 0.5rem;
+}
+
+.slidev-layout.organization-screenshot img {
+  display: block;
+  width: 100%;
+  height: 28.5rem;
+  object-fit: contain;
+  object-position: left top;
+}
