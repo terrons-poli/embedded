@@ -1,3 +1,30 @@
+.slidev-layout.subflow-slide {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  row-gap: 2rem;
+}
+
+.slidev-layout.subflow-slide > h1 {
+  margin-bottom: 0;
+}
+
+.subflow-columns {
+  align-items: stretch;
+  gap: 2rem;
+}
+
+.subflow-columns > .slidev-code-wrapper {
+  --slidev-code-margin: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.subflow-columns .slidev-code {
+  flex: 1;
+  margin: 0;
+}
+
 .slidev-layout.organization-screenshot {
   padding: 1rem 1.25rem;
 }

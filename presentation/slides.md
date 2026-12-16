@@ -162,10 +162,164 @@ The review of PR #26 flagged three issues. The team fixed two build issues and f
 <img src="/organization/pull-request-26-review.png" alt="Correctness review on pull request 26 showing the MPU alignment problem and two build issues" />
 
 ---
-layout: section
+layout: center
+class: text-center
+title: Loading flow
 ---
 
-# Loading flow
+<h1 style="font-size: 4rem; line-height: 1.15; margin-bottom: 1.75rem">Loading flow</h1>
+
+<FlowDiagram label="Loading flow" :steps="['Shell interaction', 'Loading program', 'Running program']" />
+
+---
+hideInToc: true
+class: subflow-slide
+---
+
+# Shell interaction
+
+<FlowDiagram label="Shell interaction phases" :steps="['Show commands', 'List programs', 'Run a program']" active-step="Show commands" />
+
+<div class="subflow-columns" style="display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr)">
+
+<div>
+
+Type `help` at the `scratch>` prompt to see the commands the shell accepts.
+
+For each command we check length of the string submitted by the user of the shell.
+
+Characters like Backspace and Canc have no special meaning.
+
+</div>
+
+```c
+printf( "help - show commands\n" );
+printf( "ls - list programs\n" );
+printf( "run <name> - run a program\n" );
+```
+
+</div>
+
+---
+hideInToc: true
+class: subflow-slide
+---
+
+# Shell interaction
+
+<FlowDiagram label="Shell interaction phases" :steps="['Show commands', 'List programs', 'Run a program']" active-step="List programs" />
+
+<div class="subflow-columns" style="display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr)">
+
+<div>
+
+Type `ls` to see which programs you can run.
+
+The shell asks the kernel how many programs are in the image, then requests each name and prints it. If the image is invalid, the shell reports an error.
+
+</div>
+
+```c
+int count = sys_image_count();
+char name_buffer[16];
+
+// Assuming count is valid
+for ( int i = 0; i < count; i++ )
+{
+  int result = sys_image_name(
+    i, name_buffer, sizeof( name_buffer ) );
+
+  if ( result == 0 )
+    printf( "%s\n", name_buffer );
+}
+```
+
+</div>
+
+---
+hideInToc: true
+class: subflow-slide
+---
+
+# Shell interaction
+
+<FlowDiagram label="Shell interaction phases" :steps="['Show commands', 'List programs', 'Run a program']" active-step="Run a program" />
+
+<div class="subflow-columns" style="display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr)">
+
+<div>
+
+Type `run test` to start the `test` program.
+
+The shell passes the name after `run ` to the kernel. If the kernel starts the program, the shell waits for it to finish before showing the prompt again. Otherwise it prints an error.
+
+</div>
+
+```c
+const char *program_name = cmd + 4;
+int task_id = sys_program_run( program_name );
+
+// ...checks on task_id...
+
+if ( task_id >= 0 )
+  sys_program_wait( task_id );
+```
+
+</div>
+
+---
+hideInToc: true
+class: subflow-slide
+---
+
+# Loading program
+
+<LoadingProgramFlow :phase="1" />
+
+---
+hideInToc: true
+class: subflow-slide
+---
+
+# Loading program
+
+<LoadingProgramFlow :phase="2" />
+
+---
+hideInToc: true
+class: subflow-slide
+---
+
+# Loading program
+
+<LoadingProgramFlow :phase="3" />
+
+---
+hideInToc: true
+class: subflow-slide
+---
+
+# Loading program
+
+<LoadingProgramFlow :phase="4" />
+
+---
+hideInToc: true
+class: subflow-slide
+---
+
+# Loading program
+
+<LoadingProgramFlow :phase="5" />
+
+---
+hideInToc: true
+class: subflow-slide
+---
+
+# Loading program
+
+<LoadingProgramFlow :phase="6" />
 
 ---
 layout: section
