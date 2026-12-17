@@ -195,6 +195,19 @@ Running an external program in `scratch-os` goes through three main stages:
 </div>
 
 ---
+layout: center
+hideInToc: true
+class: macro-phase-slide
+---
+
+<FlowDiagram
+  label="Loading flow"
+  direction="vertical"
+  :steps="['Shell interaction', 'Loading program', 'Running program']"
+  active-step="Shell interaction"
+/>
+
+---
 hideInToc: true
 class: shell-demo-slide
 ---
@@ -273,6 +286,19 @@ class: shell-demo-slide
 </AsciinemaPlayer>
 
 ---
+layout: center
+hideInToc: true
+class: macro-phase-slide
+---
+
+<FlowDiagram
+  label="Loading flow"
+  direction="vertical"
+  :steps="['Shell interaction', 'Loading program', 'Running program']"
+  active-step="Loading program"
+/>
+
+---
 hideInToc: true
 class: subflow-slide
 ---
@@ -280,6 +306,25 @@ class: subflow-slide
 # Loading program
 
 <LoadingProgramFlow :phase="1" />
+
+<div class="subflow-columns">
+
+<div class="img1-notes">
+  <p>The validation runs just once.</p>
+  <ul>
+    <li v-click style="--c: #60a5fa">Magic &amp; version</li>
+    <li v-click style="--c: #34d399">Image size</li>
+    <li v-click style="--c: #a78bfa">Count</li>
+    <li v-click style="--c: #f472b6">Directory offset</li>
+    <li v-click style="--c: #fbbf24">Entry name</li>
+    <li v-click style="--c: #fb923c">Entry offset</li>
+    <li v-click style="--c: #22d3ee">Entry size</li>
+  </ul>
+</div>
+
+<Img1Hexdump />
+
+</div>
 
 ---
 hideInToc: true
@@ -289,6 +334,115 @@ class: subflow-slide
 # Loading program
 
 <LoadingProgramFlow :phase="2" />
+
+- Search the IMG1 directory by name
+- Get the ELF offset in the IMG1 image
+- Start the validation
+
+---
+hideInToc: true
+class: readelf-slide
+---
+
+# ELF header
+
+```text {all|3-6,11|9-10|12|16|13,17-18|14,19-20}
+arm-none-eabi-readelf -h build/test-kit/small/programs/globals_bss_const.elf
+ELF Header:
+  Magic:   7f 45 4c 46 01 01 01 00 00 00 00 00 00 00 00 00
+  Class:                             ELF32
+  Data:                              2's complement, little endian
+  Version:                           1 (current)
+  OS/ABI:                            UNIX - System V
+  ABI Version:                       0
+  Type:                              EXEC (Executable file)
+  Machine:                           ARM
+  Version:                           0x1
+  Entry point address:               0x1
+  Start of program headers:          52 (bytes into file)
+  Start of section headers:          38116 (bytes into file)
+  Flags:                             0x5000200, Version5 EABI, soft-float ABI
+  Size of this header:               52 (bytes)
+  Size of program headers:           32 (bytes)
+  Number of program headers:         2
+  Size of section headers:           40 (bytes)
+  Number of section headers:         21
+  Section header string table index: 20
+```
+
+---
+hideInToc: true
+class: readelf-slide
+---
+
+# Program headers
+
+```text {all|9,14|10,15|8-10|8,10|8-10}{at:1}
+arm-none-eabi-readelf -l build/test-kit/small/programs/globals_bss_const.elf
+
+Elf file type is EXEC (Executable file)
+Entry point 0x1
+There are 2 program headers, starting at offset 52
+
+Program Headers:
+  Type           Offset   VirtAddr   PhysAddr   FileSiz MemSiz  Flg Align
+  LOAD           0x001000 0x00000000 0x00000000 0x00480 0x00480 R E 0x1000
+  LOAD           0x001600 0x00000600 0x00000600 0x00004 0x00008 RW  0x1000
+
+ Section to Segment mapping:
+  Segment Sections...
+   00     .text
+   01     .data .bss
+```
+
+<ul>
+  <li v-click="1">Segment <code>00</code> maps <code>.text</code></li>
+  <li v-click="2">Segment <code>01</code> maps <code>.data</code> and <code>.bss</code></li>
+  <li v-click="3">Different flags: <code>R E</code> (code) vs <code>RW</code> (data)</li>
+  <li v-click="4">Second segment has <code>FileSiz</code> (<code>0x4</code>) &lt; <code>MemSiz</code> (<code>0x8</code>) for <code>.bss</code></li>
+  <li v-click="5">Second segment starts at <code>0x600</code> (512 B aligned after <code>0x480</code>) for MPU alignment</li>
+</ul>
+
+---
+hideInToc: true
+class: readelf-slide readelf-slide--compact
+---
+
+# Section headers
+
+```text
+arm-none-eabi-readelf -S build/test-kit/small/programs/globals_bss_const.elf
+There are 21 section headers, starting at offset 0x94e4:
+
+Section Headers:
+  [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
+  [ 0]                   NULL            00000000 000000 000000 00      0   0  0
+  [ 1] .text             PROGBITS        00000000 001000 000480 00  AX  0   0  4
+  [ 2] .rel.text         REL             00000000 0079a4 0000b0 08   I 18   1  4
+  [ 3] .data             PROGBITS        00000600 001600 000004 00  WA  0   0  4
+  [ 4] .bss              NOBITS          00000604 001604 000004 00  WA  0   0  4
+  [ 5] .debug_info       PROGBITS        00000000 001604 000763 00      0   0  1
+  [ 6] .rel.debug_info   REL             00000000 007a54 0004b8 08   I 18   5  4
+  [ 7] .debug_abbrev     PROGBITS        00000000 001d67 000429 00      0   0  1
+  [ 8] .debug_aranges    PROGBITS        00000000 002190 0000a0 00      0   0  8
+  [ 9] .rel.debug_a[...] REL             00000000 007f0c 000050 08   I 18   8  4
+  [10] .debug_macro      PROGBITS        00000000 002230 000f85 00      0   0  1
+  [11] .rel.debug_macro  REL             00000000 007f5c 0013c0 08   I 18  10  4
+  [12] .debug_line       PROGBITS        00000000 0031b5 00049b 00      0   0  1
+  [13] .rel.debug_line   REL             00000000 00931c 000068 08   I 18  12  4
+  [14] .debug_str        PROGBITS        00000000 003650 003b51 01  MS  0   0  1
+  [15] .debug_frame      PROGBITS        00000000 0071a4 0001dc 00      0   0  4
+  [16] .rel.debug_frame  REL             00000000 009384 0000b0 08   I 18  15  4
+  [17] .debug_line_str   PROGBITS        00000000 007380 000054 01  MS  0   0  1
+  [18] .symtab           SYMTAB          00000000 0073d4 000400 10     19  37  4
+  [19] .strtab           STRTAB          00000000 0077d4 0001cf 00      0   0  1
+  [20] .shstrtab         STRTAB          00000000 009434 0000ae 00      0   0  1
+Key to Flags:
+  W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
+  L (link order), O (extra OS processing required), G (group), T (TLS),
+  C (compressed), x (unknown), o (OS specific), E (exclude),
+  D (mbind), y (purecode), p (processor specific)
+```
 
 ---
 hideInToc: true
@@ -334,6 +488,19 @@ class: subflow-slide
 # Loading program
 
 <LoadingProgramFlow :phase="7" />
+
+---
+layout: center
+hideInToc: true
+class: macro-phase-slide
+---
+
+<FlowDiagram
+  label="Loading flow"
+  direction="vertical"
+  :steps="['Shell interaction', 'Loading program', 'Running program']"
+  active-step="Running program"
+/>
 
 ---
 layout: section

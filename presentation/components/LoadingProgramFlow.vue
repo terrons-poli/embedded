@@ -4,12 +4,11 @@ import FlowDiagram from './FlowDiagram.vue'
 defineProps<{ phase: number }>()
 
 const steps = [
-  'IMG1\nvalidation',
-  'Directory entry\nsearch',
-  'ELF search\nand validation',
-  'Copying\nin RAM',
-  'Applying\nrelocations',
-  'MPU\nconfiguration',
+  'IMG1 validation',
+  'ELF search and validation',
+  'Copying in RAM',
+  'Applying relocations',
+  'MPU configuration',
   'Task start',
 ]
 </script>
@@ -20,6 +19,6 @@ const steps = [
     :steps="steps"
     :active-step="steps[phase - 1]"
     direction="serpentine"
-    :columns="4"
+    :columns="3"
   />
 </template>

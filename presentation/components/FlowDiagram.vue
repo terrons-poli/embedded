@@ -126,17 +126,14 @@ const serpentineRows = computed(() => {
 .flow-diagram-serpentine {
   display: flex;
   flex-direction: column;
-  justify-content: center;
   width: 100%;
-  height: 100%;
-  min-height: 0;
-  gap: 1.25rem;
+  gap: 0.55rem;
 }
 
 .serpentine-row {
   display: flex;
   align-items: stretch;
-  gap: 0.75rem;
+  gap: 0.6rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -159,7 +156,7 @@ const serpentineRows = computed(() => {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  font-size: 1.25rem;
+  font-size: 1.15rem;
   margin: 0;
 }
 
@@ -168,17 +165,17 @@ const serpentineRows = computed(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 5.25rem;
-  padding: 0.85rem 0.9rem;
-  font-size: 1.05rem;
-  line-height: 1.3;
+  min-height: 3.25rem;
+  padding: 0.6rem 0.75rem;
+  font-size: 0.95rem;
+  line-height: 1.25;
   border-width: 1.5px;
 }
 
 .serpentine-turn {
   display: flex;
   align-items: center;
-  gap: 0.75rem;
+  gap: 0.6rem;
   flex-shrink: 0;
 }
 
@@ -191,12 +188,12 @@ const serpentineRows = computed(() => {
 
 .arrow--spacer {
   visibility: hidden;
-  font-size: 1.25rem;
+  font-size: 1.15rem;
   flex-shrink: 0;
 }
 
 .arrow--turn {
-  font-size: 1.4rem;
+  font-size: 1.25rem;
   line-height: 1;
 }
 
