@@ -5,14 +5,21 @@ defineProps<{ phase: number }>()
 
 const steps = [
   'IMG1\nvalidation',
-  'ELF\nsearch',
-  'ELF\nvalidation',
+  'Directory entry\nsearch',
+  'ELF search\nand validation',
   'Copying\nin RAM',
-  'Relocations',
-  'Task start\nand MPU setup',
+  'Applying\nrelocations',
+  'MPU\nconfiguration',
+  'Task start',
 ]
 </script>
 
 <template>
-  <FlowDiagram label="Loading program phases" :steps="steps" :active-step="steps[phase - 1]" />
+  <FlowDiagram
+    label="Loading program phases"
+    :steps="steps"
+    :active-step="steps[phase - 1]"
+    direction="serpentine"
+    :columns="4"
+  />
 </template>

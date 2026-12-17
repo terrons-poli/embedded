@@ -1,7 +1,9 @@
 .slidev-layout.subflow-slide {
   display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  row-gap: 2rem;
+  grid-template-rows: auto minmax(0, 1fr);
+  row-gap: 1.5rem;
+  height: 100%;
+  padding: 1.75rem 2.25rem 2.25rem;
 }
 
 .slidev-layout.subflow-slide > h1 {
@@ -45,4 +47,105 @@
   height: 28.5rem;
   object-fit: contain;
   object-position: left top;
+}
+
+.slidev-layout.full-flow-slide {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  row-gap: 2rem;
+}
+
+.slidev-layout.full-flow-slide > h1 {
+  margin-bottom: 0;
+}
+
+.full-flow-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(14rem, 1fr);
+  align-items: center;
+  gap: 3rem;
+}
+
+.slidev-layout.shell-demo-slide {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  row-gap: 0.75rem;
+  height: 100%;
+  padding: 1rem 1.25rem;
+}
+
+.slidev-layout.shell-demo-slide > h1 {
+  font-size: 1.875rem;
+  line-height: 1.1;
+  margin: 0;
+}
+
+.term-bracket-group {
+  position: absolute;
+  left: calc(var(--col) * 1ch);
+  top: calc((var(--row) + 0.15) * var(--term-line-height));
+  height: calc((var(--rows) - 0.3) * var(--term-line-height));
+  display: flex;
+  align-items: center;
+  gap: 0.75ch;
+  color: var(--slidev-theme-primary);
+}
+
+.term-bracket-right {
+  height: 100%;
+  width: 0.9ch;
+  flex-shrink: 0;
+  box-sizing: border-box;
+  border-top: 0.14em solid currentColor;
+  border-right: 0.14em solid currentColor;
+  border-bottom: 0.14em solid currentColor;
+}
+
+.term-bracket-label {
+  font-family: Inter, sans-serif;
+  font-weight: 500;
+  font-size: 0.95em;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.term-callout {
+  position: absolute;
+  left: calc(var(--col) * 1ch);
+  top: calc(var(--row) * var(--term-line-height));
+  height: var(--term-line-height);
+  display: flex;
+  align-items: center;
+  gap: 0.65ch;
+  color: var(--slidev-theme-primary);
+}
+
+.term-callout-arrow {
+  width: 1.5ch;
+  height: 0.9em;
+  flex-shrink: 0;
+}
+
+.term-callout--program {
+  color: #e5a93c;
+}
+
+.term-callout-leader {
+  display: inline-flex;
+  align-items: center;
+  width: calc((var(--to) - var(--col)) * 1ch);
+  flex-shrink: 0;
+}
+
+.term-callout-head {
+  width: 0.65ch;
+  height: 0.75em;
+  flex-shrink: 0;
+}
+
+.term-callout-shaft {
+  flex: 1;
+  height: 0.14em;
+  margin-left: -0.45ch;
+  background: currentColor;
 }

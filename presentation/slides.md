@@ -162,110 +162,115 @@ The review of PR #26 flagged three issues. The team fixed two build issues and f
 <img src="/organization/pull-request-26-review.png" alt="Correctness review on pull request 26 showing the MPU alignment problem and two build issues" />
 
 ---
-layout: center
-class: text-center
-title: Loading flow
+layout: section
 ---
 
-<h1 style="font-size: 4rem; line-height: 1.15; margin-bottom: 1.75rem">Loading flow</h1>
-
-<FlowDiagram label="Loading flow" :steps="['Shell interaction', 'Loading program', 'Running program']" />
+# Loading flow
 
 ---
 hideInToc: true
-class: subflow-slide
+class: full-flow-slide
 ---
 
-# Shell interaction
+# The full flow
 
-<FlowDiagram label="Shell interaction phases" :steps="['Show commands', 'List programs', 'Run a program']" active-step="Show commands" />
-
-<div class="subflow-columns" style="display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr)">
+<div class="full-flow-columns">
 
 <div>
 
-Type `help` at the `scratch>` prompt to see the commands the shell accepts.
+Running an external program in `scratch-os` goes through three main stages:
 
-For each command we check length of the string submitted by the user of the shell.
-
-Characters like Backspace and Canc have no special meaning.
+- **Shell interaction** — read commands at the `scratch>` prompt and ask the kernel to launch a program.
+- **Loading program** — validate the image and ELF binary, copy sections into RAM, apply relocations, and configure the MPU.
+- **Running program** — start the isolated user task and wait for it to finish before returning to the shell.
 
 </div>
 
-```c
-printf( "help - show commands\n" );
-printf( "ls - list programs\n" );
-printf( "run <name> - run a program\n" );
-```
+<FlowDiagram
+  label="Loading flow"
+  direction="vertical"
+  :steps="['Shell interaction', 'Loading program', 'Running program']"
+/>
 
 </div>
 
 ---
 hideInToc: true
-class: subflow-slide
+class: shell-demo-slide
 ---
 
 # Shell interaction
 
-<FlowDiagram label="Shell interaction phases" :steps="['Show commands', 'List programs', 'Run a program']" active-step="List programs" />
-
-<div class="subflow-columns" style="display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr)">
-
-<div>
-
-Type `ls` to see which programs you can run.
-
-The shell asks the kernel how many programs are in the image, then requests each name and prints it. If the image is invalid, the shell reports an error.
-
-</div>
-
-```c
-int count = sys_image_count();
-char name_buffer[16];
-
-// Assuming count is valid
-for ( int i = 0; i < count; i++ )
-{
-  int result = sys_image_name(
-    i, name_buffer, sizeof( name_buffer ) );
-
-  if ( result == 0 )
-    printf( "%s\n", name_buffer );
-}
-```
-
-</div>
-
----
-hideInToc: true
-class: subflow-slide
----
-
-# Shell interaction
-
-<FlowDiagram label="Shell interaction phases" :steps="['Show commands', 'List programs', 'Run a program']" active-step="Run a program" />
-
-<div class="subflow-columns" style="display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr)">
-
-<div>
-
-Type `run test` to start the `test` program.
-
-The shell passes the name after `run ` to the kernel. If the kernel starts the program, the shell waits for it to finish before showing the prompt again. Otherwise it prints an error.
-
-</div>
-
-```c
-const char *program_name = cmd + 4;
-int task_id = sys_program_run( program_name );
-
-// ...checks on task_id...
-
-if ( task_id >= 0 )
-  sys_program_wait( task_id );
-```
-
-</div>
+<AsciinemaPlayer
+  src="/demos/shell-help.cast"
+  fit="both"
+  :cols="70"
+  :rows="15"
+  :speed="0.6"
+  :auto-play="true"
+  :pause-on-markers="true"
+  :sync-with-clicks="true"
+  :overlay-on-extra-click="true"
+  :overlay-markers="['help', 'ls', 'run test']"
+  poster="npt:0:08"
+>
+  <template #overlay="{ marker }">
+    <div
+      v-if="marker === 'help'"
+      class="term-bracket-group"
+      style="--col: 27.5; --row: 7; --rows: 3"
+    >
+      <span class="term-bracket-right" aria-hidden="true" />
+      <span class="term-bracket-label">available commands</span>
+    </div>
+    <div
+      v-else-if="marker === 'ls'"
+      class="term-callout"
+      style="--col: 6; --row: 13"
+    >
+      <svg class="term-callout-arrow" viewBox="0 0 24 14" aria-hidden="true">
+        <path
+          d="M23 7 H3 M9 2 L2.5 7 L9 12"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.2"
+          stroke-linecap="square"
+          stroke-linejoin="miter"
+        />
+      </svg>
+      <span class="term-bracket-label">available programs</span>
+    </div>
+    <template v-else-if="marker === 'run test'">
+      <div class="term-callout" style="--col: 41.5; --to: 44.5; --row: 11">
+        <span class="term-callout-leader" aria-hidden="true">
+          <svg class="term-callout-head" viewBox="0 0 10 14">
+            <path d="M8 2 L2 7 L8 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" />
+          </svg>
+          <span class="term-callout-shaft" />
+        </span>
+        <span class="term-bracket-label">kernel output</span>
+      </div>
+      <div class="term-callout term-callout--program" style="--col: 28.5; --to: 44.5; --row: 12">
+        <span class="term-callout-leader" aria-hidden="true">
+          <svg class="term-callout-head" viewBox="0 0 10 14">
+            <path d="M8 2 L2 7 L8 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" />
+          </svg>
+          <span class="term-callout-shaft" />
+        </span>
+        <span class="term-bracket-label">program output</span>
+      </div>
+      <div class="term-callout" style="--col: 20.5; --to: 44.5; --row: 13">
+        <span class="term-callout-leader" aria-hidden="true">
+          <svg class="term-callout-head" viewBox="0 0 10 14">
+            <path d="M8 2 L2 7 L8 12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="square" stroke-linejoin="miter" />
+          </svg>
+          <span class="term-callout-shaft" />
+        </span>
+        <span class="term-bracket-label">kernel output</span>
+      </div>
+    </template>
+  </template>
+</AsciinemaPlayer>
 
 ---
 hideInToc: true
@@ -320,6 +325,15 @@ class: subflow-slide
 # Loading program
 
 <LoadingProgramFlow :phase="6" />
+
+---
+hideInToc: true
+class: subflow-slide
+---
+
+# Loading program
+
+<LoadingProgramFlow :phase="7" />
 
 ---
 layout: section
