@@ -475,24 +475,10 @@ static void apply_relocations( const struct elf_image *elf, uintptr_t slot_base 
   }
 }
 
-static unsigned int search_elf( const struct img1_directory_entry *directory, struct elf_image *elf, uint32_t slot_base )
-{
-  if ( !directory )
-    return 0;
-  /* IMG1 validation checked the file start's alignment and its byte range. */
-  const uint8_t *base = (const uint8_t *) IMG1 + directory->offset;
-  const Elf32_Ehdr *ehdr = (const Elf32_Ehdr *) base;
-
-  return validate_elf( ehdr, directory->size, elf, slot_base );
-}
-
 /* Validate the whole load before writing to RAM. Apply relocations after
  * copying so they can update the words already in the slot. */
 static int copy_data( const struct img1_directory_entry *entry, uint32_t ram_base, struct elf_image *elf )
 {
-
-  if ( !search_elf( entry, elf, ram_base ) )
-    return 0;
 
   const uint8_t *flash_base = (const uint8_t *) IMG1 + entry->offset;
 
@@ -519,7 +505,6 @@ static int copy_data( const struct img1_directory_entry *entry, uint32_t ram_bas
         dest[j] = 0;
     }
   }
-  apply_relocations( elf, ram_base );
 
   return 1;
 }
@@ -530,8 +515,8 @@ int load_program( const char *name )
   if ( !img1_flash_valid() )
     return -1;
 
-  const struct img1_directory_entry *entry = find_directory_by_name( (const uint8_t *) name );
-  if ( !entry )
+  const struct img1_directory_entry *directory_entry = find_directory_by_name( (const uint8_t *) name );
+  if ( !directory_entry )
     return -2;
 
   const int free_slot = find_free_memory_slot();
@@ -539,10 +524,19 @@ int load_program( const char *name )
     return -3;
 
   uint32_t slot_base = (uint32_t) __program_slots_start + free_slot * PROGRAM_SLOT_SIZE;
+
+  /* IMG1 validation checked the file start's alignment and its byte range. */
+  const uint8_t *base = (const uint8_t *) IMG1 + directory_entry->offset;
+  const Elf32_Ehdr *ehdr = (const Elf32_Ehdr *) base;
   struct elf_image elf;
-  if ( !copy_data( entry, slot_base, &elf ) )
+
+  if ( !validate_elf( ehdr, directory_entry->size, &elf, slot_base ) )
     return -4;
 
+  if ( !copy_data( directory_entry, slot_base, &elf ) )
+    return -4;
+
+  apply_relocations( &elf, slot_base );
   /* Start at the end of the slot because the ARM stack grows downward. */
   uint32_t *stack_top = (uint32_t *) ( slot_base + PROGRAM_SLOT_SIZE );
 
