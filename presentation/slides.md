@@ -360,7 +360,7 @@ ELF Header:
   Version:                           0x1
   Entry point address:               0x1
   Start of program headers:          52 (bytes into file)
-  Start of section headers:          38116 (bytes into file)
+  Start of section headers:          38288 (bytes into file)
   Flags:                             0x5000200, Version5 EABI, soft-float ABI
   Size of this header:               52 (bytes)
   Size of program headers:           32 (bytes)
@@ -410,38 +410,73 @@ class: readelf-slide readelf-slide--compact
 
 # Section headers
 
-```text
+```text {all|7,9-10|7|9-10|8,12,15,17,19,22|7-8}
 arm-none-eabi-readelf -S build/test-kit/small/programs/globals_bss_const.elf
-There are 21 section headers, starting at offset 0x94e4:
+There are 21 section headers, starting at offset 0x9590:
 
 Section Headers:
   [Nr] Name              Type            Addr     Off    Size   ES Flg Lk Inf Al
   [ 0]                   NULL            00000000 000000 000000 00      0   0  0
   [ 1] .text             PROGBITS        00000000 001000 000480 00  AX  0   0  4
-  [ 2] .rel.text         REL             00000000 0079a4 0000b0 08   I 18   1  4
+  [ 2] .rel.text         REL             00000000 007a50 0000b0 08   I 18   1  4
   [ 3] .data             PROGBITS        00000600 001600 000004 00  WA  0   0  4
   [ 4] .bss              NOBITS          00000604 001604 000004 00  WA  0   0  4
   [ 5] .debug_info       PROGBITS        00000000 001604 000763 00      0   0  1
-  [ 6] .rel.debug_info   REL             00000000 007a54 0004b8 08   I 18   5  4
+  [ 6] .rel.debug_info   REL             00000000 007b00 0004b8 08   I 18   5  4
   [ 7] .debug_abbrev     PROGBITS        00000000 001d67 000429 00      0   0  1
   [ 8] .debug_aranges    PROGBITS        00000000 002190 0000a0 00      0   0  8
-  [ 9] .rel.debug_a[...] REL             00000000 007f0c 000050 08   I 18   8  4
+  [ 9] .rel.debug_a[...] REL             00000000 007fb8 000050 08   I 18   8  4
   [10] .debug_macro      PROGBITS        00000000 002230 000f85 00      0   0  1
-  [11] .rel.debug_macro  REL             00000000 007f5c 0013c0 08   I 18  10  4
-  [12] .debug_line       PROGBITS        00000000 0031b5 00049b 00      0   0  1
-  [13] .rel.debug_line   REL             00000000 00931c 000068 08   I 18  12  4
-  [14] .debug_str        PROGBITS        00000000 003650 003b51 01  MS  0   0  1
-  [15] .debug_frame      PROGBITS        00000000 0071a4 0001dc 00      0   0  4
-  [16] .rel.debug_frame  REL             00000000 009384 0000b0 08   I 18  15  4
-  [17] .debug_line_str   PROGBITS        00000000 007380 000054 01  MS  0   0  1
-  [18] .symtab           SYMTAB          00000000 0073d4 000400 10     19  37  4
-  [19] .strtab           STRTAB          00000000 0077d4 0001cf 00      0   0  1
-  [20] .shstrtab         STRTAB          00000000 009434 0000ae 00      0   0  1
+  [11] .rel.debug_macro  REL             00000000 008008 0013c0 08   I 18  10  4
+  [12] .debug_line       PROGBITS        00000000 0031b5 00052e 00      0   0  1
+  [13] .rel.debug_line   REL             00000000 0093c8 000068 08   I 18  12  4
+  [14] .debug_str        PROGBITS        00000000 0036e3 003b66 01  MS  0   0  1
+  [15] .debug_frame      PROGBITS        00000000 00724c 0001dc 00      0   0  4
+  [16] .rel.debug_frame  REL             00000000 009430 0000b0 08   I 18  15  4
+  [17] .debug_line_str   PROGBITS        00000000 007428 000055 01  MS  0   0  1
+  [18] .symtab           SYMTAB          00000000 007480 000400 10     19  37  4
+  [19] .strtab           STRTAB          00000000 007880 0001cf 00      0   0  1
+  [20] .shstrtab         STRTAB          00000000 0094e0 0000ae 00      0   0  1
 Key to Flags:
   W (write), A (alloc), X (execute), M (merge), S (strings), I (info),
   L (link order), O (extra OS processing required), G (group), T (TLS),
   C (compressed), x (unknown), o (OS specific), E (exclude),
   D (mbind), y (purecode), p (processor specific)
+```
+
+---
+hideInToc: true
+class: readelf-slide readelf-slide--compact
+---
+
+# .rel.text
+
+```text {all|7,8,9,17,25}
+arm-none-eabi-readelf -rW build/test-kit/small/programs/globals_bss_const.elf | sed -n "/^Relocation section '[.]rel[.]text'/,/^$/p"
+Relocation section '.rel.text' at offset 0x7a50 contains 22 entries:
+ Offset     Info    Type                Sym. Value  Symbol's Name
+00000000  0000370a R_ARM_THM_CALL         0000000d   main
+00000004  00003d0a R_ARM_THM_CALL         00000059   sys_exit
+00000032  0000270a R_ARM_THM_CALL         0000011d   printf
+00000040  00000202 R_ARM_ABS32            00000600   .data
+00000044  00000302 R_ARM_ABS32            00000604   .bss
+00000048  00000102 R_ARM_ABS32            00000000   .text
+0000005a  00003d1e R_ARM_THM_JUMP24       00000059   sys_exit
+00000082  00003d0a R_ARM_THM_CALL         00000059   sys_exit
+00000086  00003b1e R_ARM_THM_JUMP24       00000083   task_exit
+0000009c  0000330a R_ARM_THM_CALL         0000004d   sys_write
+0000010a  00002f0a R_ARM_THM_CALL         0000008d   write_all
+0000013c  0000300a R_ARM_THM_CALL         000002c5   vformat
+0000014a  00002f0a R_ARM_THM_CALL         0000008d   write_all
+00000160  00001c02 R_ARM_ABS32            000000cb   printf_out
+0000016c  0000390a R_ARM_THM_CALL         00000055   sys_uptime
+00000176  0000390a R_ARM_THM_CALL         00000055   sys_uptime
+00000198  0000350a R_ARM_THM_CALL         0000006f   task_tick_count
+000001a0  0000350a R_ARM_THM_CALL         0000006f   task_tick_count
+0000038e  00003a0a R_ARM_THM_CALL         00000257   utoa_dec
+000003b2  00003a0a R_ARM_THM_CALL         00000257   utoa_dec
+000003d6  0000260a R_ARM_THM_CALL         00000275   utoa_hex
+0000042c  00000102 R_ARM_ABS32            00000000   .text
 ```
 
 ---
